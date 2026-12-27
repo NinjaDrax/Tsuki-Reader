@@ -1,6 +1,6 @@
 // Tsuki Reader service worker: newest app files when online, cached copy when offline.
 // Change VERSION every time you update the site, so phones show "New version ready".
-const VERSION = 'tsuki-v1.1.1';
+const VERSION = 'tsuki-v1.1.2';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'css/extra.css',
   'js/app.js', 'js/db.js', 'js/docreader.js', 'js/formats.js', 'js/icons.js', 'js/importer.js', 'js/reader.js', 'js/state.js', 'js/update.js', 'js/util.js',
