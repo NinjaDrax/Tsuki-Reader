@@ -104,4 +104,50 @@ function setupSettings() {
   const row = document.createElement('div');
   row.className = 'opt';
   row.id = 'updateopt';
-  row.innerHTML = `<div class="l">Update app<small id="updatesub">Download the latest version. Your library
+  row.innerHTML = `<div class="l">Update app<small id="updatesub">Download the latest version. Your library stays.</small></div>${icon('download')}`;
+  row.addEventListener('click', updateNow);
+  (install.previousElementSibling || install).before(title, row);
+  install.addEventListener('click', installNow);
+  paintInstall();
+  showVersion();
+}
+new MutationObserver(setupSettings).observe(app, { childList: true });
+setupSettings();
+
+/* --------------------------------------------------- new version ready */
+function showReady() {
+  if (document.getElementById('updatebar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updatebar';
+  bar.style.cssText = 'position:fixed;left:50%;top:max(env(safe-area-inset-top),12px);transform:translateX(-50%);z-index:110;display:flex;align-items:center;gap:6px;background:#323236;color:#fff;border-radius:24px;padding:6px 8px 6px 18px;font-size:14.5px;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.35)';
+  bar.innerHTML = '<span>New version ready</span><button data-u="yes" style="padding:8px 12px;font-weight:600;color:#9ecbff">Update</button><button data-u="no" style="padding:8px 10px;opacity:.75">Later</button>';
+  bar.addEventListener('click', e => {
+    const u = e.target.dataset.u;
+    if (u === 'yes') location.reload();
+    if (u === 'no') bar.remove();
+  });
+  document.body.appendChild(bar);
+}
+
+if (sw) {
+  let hadController = !!sw.controller;
+  sw.addEventListener('controllerchange', () => {
+    if (hadController && !updating) showReady();
+    hadController = true;
+    showVersion();
+  });
+  // check again each time the app is brought back to the screen
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      sw.getRegistration().then(r => r?.update()).catch(() => {});
+    }
+  });
+}
+
+try {
+  if (sessionStorage.getItem('tsuki.updated')) {
+    sessionStorage.removeItem('tsuki.updated');
+    toast('You have the latest version');
+  }
+} catch {}
+// END OF FILE
