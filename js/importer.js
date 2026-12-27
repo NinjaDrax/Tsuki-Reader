@@ -1,4 +1,4 @@
-// Import files into the library: extract metadata, build cover, store blob.
+// Import files into the library: extract metadata, build cover, store blob or link.
 import { db } from './db.js';
 import { uid, makeThumb, progress, toast } from './util.js';
 import { extOf, kindOf, openComic, openPdf, openEpub, openDocx, openText } from './formats.js';
@@ -33,7 +33,8 @@ export function textCover(title, label, author = '') {
   return new Promise(r => c.toBlob(r, 'image/jpeg', .85));
 }
 
-export async function importFile(file) {
+/** link = { handle, root } keeps the file where it is; without it a copy is stored. */
+export async function importFile(file, link = null) {
   const ext = extOf(file.name), kind = kindOf(file.name);
   if (!kind) throw new Error('Unsupported file type: .' + ext);
   const nm = parseName(file.name);
@@ -68,12 +69,13 @@ export async function importFile(file) {
   }
   if (!cover) cover = await textCover(b.title, ext.toUpperCase(), b.writer || '');
   b.coverBlob = cover;
-  await db.putFile(b.id, file);
+  b.linked = !!link;
+  await db.putFile(b.id, link || file);
   await db.putBook(b);
   return b;
 }
 
-export async function importFiles(files, existing = []) {
+export async function importFiles(files, existing = [], links = new Map()) {
   const list = [...files].filter(f => kindOf(f.name));
   const skipped = [...files].length - list.length;
   const have = new Set(existing.map(b => b.filename + '|' + b.size));
@@ -82,7 +84,7 @@ export async function importFiles(files, existing = []) {
     const f = list[i];
     progress(i / list.length);
     if (have.has(f.name + '|' + f.size)) { dup++; continue; }
-    try { await importFile(f); ok++; have.add(f.name + '|' + f.size); }
+    try { await importFile(f, links.get(f)); ok++; have.add(f.name + '|' + f.size); }
     catch (e) { console.error(f.name, e); fail++; toast(`Couldn't import ${f.name}: ${e.message}`, 4000); await new Promise(r => setTimeout(r, 300)); }
   }
   progress(null);
