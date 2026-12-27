@@ -11,7 +11,9 @@ mkdir -p vendor
 cp "$N/pdfjs-dist/build/pdf.min.mjs" "$N/pdfjs-dist/build/pdf.worker.min.mjs" vendor/
 cp "$N/jszip/dist/jszip.min.js" "$N/mammoth/mammoth.browser.min.js" "$N/marked/marked.min.js" vendor/
 cp "$N/libarchive.js/dist/libarchive.js" "$N/libarchive.js/dist/worker-bundle.js" "$N/libarchive.js/dist/libarchive.wasm" vendor/
-python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+python3 -c "import PIL" 2>/dev/null \
+  || python3 -m pip install --quiet pillow \
+  || python3 -m pip install --quiet --break-system-packages pillow
 python3 tools/make_icons.py
 rm -rf "$tmp"
 echo "Done: vendor/ and icons/ are ready."
