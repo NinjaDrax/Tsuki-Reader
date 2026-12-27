@@ -1,6 +1,6 @@
 import { icon } from './icons.js';
 import { db } from './db.js';
-import { $, $$, esc, natCmp, fmtSize, fmtDate, toast, modal, confirmDlg, promptDlg, choose, download, progress } from './util.js';
+import { $, $$, esc, natCmp, fmtSize, fmtDate, toast, modal, confirmDlg, promptDlg, choose, download } from './util.js';
 import { settings, onSetting, applyTheme, THEMES } from './state.js';
 import { ACCEPT, kindOf, openBook } from './formats.js';
 import { importFiles } from './importer.js';
@@ -12,6 +12,7 @@ let books = [];
 let query = '';
 let authorRole = 'all';
 let destroyReader = null;
+let _installPrompt = null;
 const scrollMem = new Map();
 const coverUrls = new Map();
 
@@ -29,7 +30,6 @@ const coverUrl = b => {
 const byId = id => books.find(b => b.id === id);
 const go = h => { location.hash = h; };
 const kindGroup = b => b.kind === 'comic' ? 'comic' : b.kind === 'pdf' ? 'pdf' : b.kind === 'epub' ? 'epub' : 'doc';
-const KIND_LABEL = { comic: 'Comic', pdf: 'PDF', epub: 'EPUB', docx: 'DOCX', text: 'TXT', md: 'MD' };
 
 export function bookProgress(b) {
   if (b.status === 'read') return 1;
@@ -72,11 +72,22 @@ async function collectionsList() { return (await db.kvGet('collections')) || [];
 async function saveCollections(c) { await db.kvSet('collections', c); }
 
 function applyCols() {
-  const w = Math.min(root.clientWidth || innerWidth, 1200);
-  const n = settings.cols || Math.max(3, Math.min(8, Math.floor(w / 150)));
+  const w = root.clientWidth || innerWidth;
+  const n = settings.cols || Math.max(3, Math.min(12, Math.floor(w / 170)));
   document.documentElement.style.setProperty('--cols', n);
 }
 addEventListener('resize', applyCols);
+
+async function shareBook(b) {
+  let f;
+  try { f = await db.getFile(b.id); } catch (err) { toast('Could not share: ' + err.message, 4000); return; }
+  if (!f) { toast('File not found'); return; }
+  const file = new File([f], b.filename, { type: f.type || 'application/octet-stream' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: b.title }); return; } catch (err) { if (err.name === 'AbortError') return; }
+  }
+  download(file, b.filename);
+}
 
 /* ------------------------------------------------------------ components */
 function cardHtml(b) {
@@ -91,7 +102,7 @@ function rowHtml(b) {
   const tag = b.status === 'new' ? '<span class="tg new">NEW</span>' : b.status === 'reading' ? '<span class="tg reading">READING</span>' : '<span class="tg read">READ</span>';
   return `<div class="row" data-id="${b.id}"><img class="th" loading="lazy" src="${coverUrl(b)}" alt="">
     <div class="tx"><div class="nm">${esc(b.filename)}</div><div class="meta"><span>${fmtSize(b.size)}</span><span>${new Date(b.mtime).toLocaleDateString(undefined, { year: '2-digit', month: 'numeric', day: 'numeric' })}</span></div>
-    <div class="tags"><span class="tg">${b.ext.toUpperCase()}</span>${tag}${b.fav ? `<span class="tg" style="background:#FFB300">★</span>` : ''}</div></div></div>`;
+    <div class="tags"><span class="tg">${b.ext.toUpperCase()}</span>${tag}${b.linked ? '<span class="tg">LOCAL</span>' : ''}${b.fav ? `<span class="tg" style="background:#FFB300">★</span>` : ''}</div></div></div>`;
 }
 const topbar = (title, left = 'menu', right = '') =>
   `<div class="topbar"><button class="ib" data-act="${left}" aria-label="${left}">${icon(left === 'menu' ? 'menu' : 'back')}</button><h1>${esc(title)}</h1>${right || '<span style="width:48px"></span>'}</div>`;
@@ -110,7 +121,6 @@ function emptyState() {
 function shell(inner, extra = '') {
   root.innerHTML = `<div class="sheet">${inner}${extra}</div>`;
   applyCols();
-  setupLongPress(root);
 }
 const pillTools = (view = true) => `
   <button class="ib" data-act="filter" aria-label="Filter">${icon('filter')}</button>
@@ -224,7 +234,8 @@ async function viewSettings() {
     <h4>Theme</h4><div class="themes">${THEMES.map(t => `<div class="th-sw ${settings.theme === t.id ? 'sel' : ''}" data-theme="${t.id}"><div class="pv" style="background:${t.bg}"><i style="background:${t.fg}"></i></div><p>${t.name}</p></div>`).join('')}</div>
     <h4>Library</h4><div style="padding:0 16px"><small style="color:var(--on2)">Columns</small>${seg('cols', [[0, 'Auto'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']])}</div>
     ${sw('showTitles', 'Show titles on covers')}
-    <h4>Reader (comics &amp; PDF)</h4><div style="padding:0 16px"><small style="color:var(--on2)">Reading direction</small>${seg('readMode', [['auto', 'Auto'], ['ltr', 'Left→Right'], ['rtl', 'Manga RTL'], ['webtoon', 'Webtoon']])}\n      <small style="color:var(--on2)">Page scale</small>${seg('scale', [['fit', 'Fit screen'], ['width', 'Fit width'], ['height', 'Fit height'], ['orig', 'Original']])}
+    <h4>Reader (comics &amp; PDF)</h4><div style="padding:0 16px"><small style="color:var(--on2)">Reading direction</small>${seg('readMode', [['auto', 'Auto'], ['ltr', 'Left→Right'], ['rtl', 'Manga RTL'], ['webtoon', 'Webtoon']])}
+      <small style="color:var(--on2)">Page scale</small>${seg('scale', [['fit', 'Fit screen'], ['width', 'Fit width'], ['height', 'Fit height'], ['orig', 'Original']])}
       <small style="color:var(--on2)">Background</small>${seg('readerBg', [['auto', 'Theme'], ['white', 'White'], ['gray', 'Gray'], ['black', 'Black']])}</div>
     ${sw('double', 'Double-page spreads', 'Show two pages side by side in landscape')}
     ${sw('tapNav', 'Tap zones', 'Tap left / right edges to turn pages')}
@@ -234,9 +245,9 @@ async function viewSettings() {
     <div style="padding:6px 16px 0"><small style="color:var(--on2)">Night dimming: <span id="nv">${settings.night}</span>%</small><input type="range" min="0" max="60" value="${settings.night}" id="night"></div>
     <h4>Storage</h4><div class="opt"><div class="l">Library storage<small>${est.usage ? fmtSize(est.usage) + ' used' + (est.quota ? ' of ' + fmtSize(est.quota) : '') : 'Unknown'}</small></div></div>
     <div class="opt" data-act="persist"><div class="l">Protect storage<small>Ask the browser not to clear your library automatically</small></div></div>
-    <div class="opt" data-act="wipe"><div class="l" style="color:#C62828">Delete entire library<small>Removes all books and reading progress from this device</small></div></div>
+    <div class="opt" data-act="wipe"><div class="l" style="color:#C62828">Delete entire library<small>Removes all books and reading progress from the app</small></div></div>
     <h4>Install</h4><div class="opt" data-act="install" id="installopt" style="display:none"><div class="l">Install app<small>Add Tsuki Reader to your home screen for offline use</small></div>${icon('add')}</div>
-    <h4>About</h4><div class="opt"><div class="l">Tsuki Reader 1.0<small>Comics: CBZ · CBR · CB7 · CBT — Books: PDF · EPUB · DOCX · TXT · Markdown. Everything is free and stays on your device.</small></div></div>
+    <h4>About</h4><div class="opt"><div class="l">Tsuki Reader 1.1<small>Comics: CBZ · CBR · CB7 · CBT — Books: PDF · EPUB · DOCX · TXT · Markdown. Everything is free and stays on your device.</small></div></div>
   </div>`);
   const n = $('#night'); if (n) n.oninput = () => { settings.night = +n.value; $('#nv').textContent = n.value; };
   const io = $('#installopt'); if (io && _installPrompt) io.style.display = '';
@@ -251,7 +262,7 @@ function filterDlg() {
     <div class="acts"><button class="btn text" data-reset>Reset</button><button class="btn" style="margin:0" data-ok>Done</button></div>`);
   el.querySelectorAll('.seg').forEach(s => s.onclick = e => { const v = e.target.dataset.v; if (v == null) return; settings[s.dataset.k] = v; s.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === e.target)); });
   el.querySelector('[data-fav]').onclick = e => { settings.favOnly = !settings.favOnly; e.currentTarget.querySelector('.sw').classList.toggle('on', settings.favOnly); };
-  el.querySelector('[data-reset]').onclick = () => { Object.assign(settings, {}); settings.status = 'all'; settings.kind = 'all'; settings.favOnly = false; close(); route(true); };
+  el.querySelector('[data-reset]').onclick = () => { settings.status = 'all'; settings.kind = 'all'; settings.favOnly = false; close(); route(true); };
   el.querySelector('[data-ok]').onclick = () => { close(); route(true); };
 }
 function tuneDlg() {
@@ -306,7 +317,7 @@ function drawer() {
   const items = [['library', 'All books', 'lib'], ['series', 'Series', 'book'], ['authors', 'Authors', 'person'], ['years', 'Years', 'cal'], ['tags', 'Tags', 'hash'], ['collections', 'Collections', 'folder'], ['files', 'My Files', 'phone2'], ['settings', 'Settings', 'settings']];
   const cur = (location.hash.split('/')[1] || 'library');
   const s = document.createElement('div');
-  s.innerHTML = `<div class="scrim"></div><nav class="drawer"><div class="brand"><img src="icons/icon-192.png" alt="">Tsuki Reader</div>
+  s.innerHTML = `<div class="scrim"></div><nav class="drawer"><div class="brand"><img src="icons/icon-192.png?v=2" alt="">Tsuki Reader</div>
     ${items.slice(0, 6).map(([id, n, i]) => `<a href="#/${id}" class="${cur === id ? 'act' : ''}">${icon(i)}${n}</a>`).join('')}<hr>
     ${items.slice(6).map(([id, n, i]) => `<a href="#/${id}" class="${cur === id ? 'act' : ''}">${icon(i)}${n}</a>`).join('')}
     <hr><a href="#" data-add>${icon('add')}Add files</a><a href="#" data-addf>${icon('folder')}Add folder</a><div class="ver">Comics · PDF · EPUB · DOCX · TXT · MD<br>All data stays on this device</div></nav>`;
@@ -317,18 +328,50 @@ function drawer() {
 }
 
 /* ------------------------------------------------------------ importing */
-function pickFiles(folder) {
-  const i = document.createElement('input');
-  i.type = 'file'; i.multiple = true; i.accept = folder ? '' : ACCEPT;
-  if (folder) i.webkitdirectory = true;
-  i.onchange = () => doImport(i.files);
-  i.click();
+async function pickFiles(folder) {
+  const how = await choose(folder ? 'Add a folder' : 'Add files', [
+    { id: 'link', label: 'Use local file', sub: 'Reads it from its current place. Uses almost no extra space, but don’t move or delete it.', icon: 'folder' },
+    { id: 'copy', label: 'Upload to site', sub: 'Saves a copy inside Tsuki in this browser. Works even if the original is deleted.', icon: 'upload' }
+  ]);
+  if (!how) return;
+  if (how === 'copy') {
+    const i = document.createElement('input');
+    i.type = 'file'; i.multiple = true; i.accept = folder ? '' : ACCEPT;
+    if (folder) i.webkitdirectory = true;
+    i.onchange = () => doImport(i.files);
+    i.click();
+    return;
+  }
+  if (!(folder ? window.showDirectoryPicker : window.showOpenFilePicker)) {
+    toast('This browser can’t link local files. Use “Upload to site”.', 4000);
+    return;
+  }
+  const links = new Map();
+  try {
+    if (folder) {
+      const rootDir = await window.showDirectoryPicker();
+      const walk = async d => {
+        for await (const h of d.values()) {
+          if (h.kind === 'directory') await walk(h);
+          else if (kindOf(h.name)) links.set(await h.getFile(), { handle: h, root: rootDir });
+        }
+      };
+      await walk(rootDir);
+    } else {
+      for (const h of await window.showOpenFilePicker({ multiple: true })) links.set(await h.getFile(), { handle: h });
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') toast('Could not open: ' + e.message, 4000);
+    return;
+  }
+  if (!links.size) { toast('No supported files found'); return; }
+  doImport([...links.keys()], false, links);
 }
-export async function doImport(files, openAfter = false) {
+export async function doImport(files, openAfter = false, links = new Map()) {
   const arr = [...files];
   if (!arr.length) return;
   toast(`Importing ${arr.length} file${arr.length > 1 ? 's' : ''}…`, 1800);
-  const r = await importFiles(arr, books);
+  const r = await importFiles(arr, books, links);
   await reload();
   const parts = [];
   if (r.ok) parts.push(`${r.ok} added`);
@@ -348,8 +391,11 @@ addEventListener('drop', async e => {
     if (entry.isFile) await new Promise(r => entry.file(f => { files.push(f); r(); }, r));
     else if (entry.isDirectory) { const rd = entry.createReader(); let batch; do { batch = await new Promise(r => rd.readEntries(r, () => r([]))); for (const x of batch) await walk(x); } while (batch.length); }
   };
-  if (items.length && items[0].webkitGetAsEntry) { for (const it of items) { const en = it.webkitGetAsEntry(); if (en) await walk(en); } }
-  else files.push(...(e.dataTransfer?.files || []));
+  if (items.length && items[0].webkitGetAsEntry) {
+    // read every entry first: the list is emptied after the first await
+    const entries = items.map(it => it.webkitGetAsEntry()).filter(Boolean);
+    for (const en of entries) await walk(en);
+  } else files.push(...(e.dataTransfer?.files || []));
   doImport(files);
 });
 if ('launchQueue' in window) {
@@ -400,6 +446,7 @@ async function openReading(id) {
 
 /* --------------------------------------------------------------- router */
 async function route(keepScroll = false) {
+  if (!keepScroll) endSelect();
   const prevHash = route.cur;
   const hash = location.hash.slice(1) || '/library';
   const [, view, arg] = hash.split('/');
@@ -421,22 +468,58 @@ async function route(keepScroll = false) {
     default: await viewLibrary();
   }
   const c = $('#cnt'); if (c) { c.style.scrollBehavior = 'auto'; c.scrollTop = savedScroll; c.style.scrollBehavior = ''; }
+  paintSel();
 }
 addEventListener('hashchange', () => route());
 
-/* --------------------------------------------------------- long-press menu */
-let _lpTimer = null, _lpCard = null, _multiSel = new Set();
+/* ------------------------------------------- book menu + multi selection */
+const sel = new Set();
+let selMode = false, _lpTimer = null, _lpFired = false;
+
+function endSelect() { selMode = false; sel.clear(); paintSel(); }
+function toggleSel(id) { selMode = true; sel.has(id) ? sel.delete(id) : sel.add(id); paintSel(); }
+function paintSel() {
+  $$('.card, .list .row', root).forEach(n => n.classList.toggle('picked', sel.has(n.dataset.id)));
+  let bar = $('.selbar');
+  if (!selMode) { bar?.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'selbar';
+    bar.addEventListener('click', onSelBar);
+    document.body.appendChild(bar);
+  }
+  bar.innerHTML = `<button class="ib" data-s="cancel" aria-label="Cancel">${icon('close')}</button><b>${sel.size} selected</b>
+    <button class="ib" data-s="fav" aria-label="Add to favorites">${icon('star_o')}</button>
+    <button class="ib" data-s="delete" aria-label="Delete" style="color:#C62828">${icon('del')}</button>`;
+}
+async function onSelBar(e) {
+  const act = e.target.closest('[data-s]')?.dataset.s;
+  if (!act) return;
+  if (act === 'cancel') return endSelect();
+  const ids = [...sel];
+  if (!ids.length) return toast('Select at least one book');
+  if (act === 'fav') {
+    for (const id of ids) { const b = byId(id); if (b) { b.fav = true; await saveBook(b); } }
+    toast('Added to favorites');
+  } else {
+    if (!await confirmDlg(`Delete ${ids.length} book${ids.length > 1 ? 's' : ''}?`, 'They will be removed from your library.', 'Delete', true)) return;
+    for (const id of ids) await db.delBook(id);
+    await reload(); toast('Deleted');
+  }
+  endSelect(); route(true);
+}
 
 function showCardMenu(id) {
   const b = byId(id);
   if (!b) return;
   const { el, close } = modal(`
     <div class="cmenu-cover">
-      <img src="${coverUrl(b)}" alt="">
+      <img src="${coverUrl(b)}" alt="" data-cm="read">
       <div class="cmenu-title">${esc(b.title)}</div>
-      <div class="cmenu-meta"><button class="ib" data-cm="fav" style="${b.fav ? 'color:#FFB300' : ''}">${icon(b.fav ? 'star' : 'star_o')}</button>
-        <button class="ib" data-cm="info">${icon('info')}</button>
-        <button class="ib" data-cm="delete" style="color:#C62828">${icon('del')}</button></div>
+      <button class="btn" data-cm="read">${icon('book')} ${b.status === 'reading' ? 'Continue reading' : 'Read'}</button>
+      <div class="cmenu-meta"><button class="ib" data-cm="fav" aria-label="Favorite" style="${b.fav ? 'color:#FFB300' : ''}">${icon(b.fav ? 'star' : 'star_o')}</button>
+        <button class="ib" data-cm="info" aria-label="Info">${icon('info')}</button>
+        <button class="ib" data-cm="delete" aria-label="Delete" style="color:#C62828">${icon('del')}</button></div>
     </div>
     <div class="cmenu-list">
       <div class="cmenu-item" data-cm="addcol">${icon('lib')}<span>Collections</span></div>
@@ -448,47 +531,43 @@ function showCardMenu(id) {
   el.querySelectorAll('[data-cm]').forEach(btn => btn.addEventListener('click', async () => {
     close();
     switch (btn.dataset.cm) {
+      case 'read': go('/read/' + id); break;
       case 'fav': b.fav = !b.fav; await saveBook(b); route(true); break;
       case 'info': go('/book/' + id); break;
       case 'delete':
-        if (await confirmDlg('Delete this book?', `"${b.title}" will be removed from this device.`, 'Delete', true)) {
+        if (await confirmDlg('Delete this book?', `"${b.title}" will be removed from your library.`, 'Delete', true)) {
           await db.delBook(b.id); await reload(); toast('Deleted'); route(true);
         } break;
       case 'addcol': collectionDlg(b); break;
       case 'changecover': {
         const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
-        inp.onchange = async () => { const f = inp.files[0]; if (!f) return; b.coverBlob = f; coverUrls.delete(b.id); await saveBook(b); route(true); };
+        inp.onchange = async () => { const f = inp.files[0]; if (!f) return; b.coverBlob = f; await saveBook(b); route(true); };
         inp.click(); break;
       }
       case 'edit': editDlg(b); break;
-      case 'share': {
-        const f2 = await db.getFile(b.id); if (!f2) { toast('File not found'); return; }
-        const file = new File([f2], b.filename, { type: f2.type || 'application/octet-stream' });
-        if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: b.title }); return; } catch (err) { if (err.name === 'AbortError') return; } }
-        download(file, b.filename); break;
-      }
-      case 'multisel': toast('Tap books to select, then use the action bar'); break;
+      case 'share': shareBook(b); break;
+      case 'multisel': toggleSel(id); break;
     }
   }));
 }
 
+/* long-press a book = start selecting */
 function setupLongPress(container) {
+  let x = 0, y = 0;
+  const cancel = () => { clearTimeout(_lpTimer); _lpTimer = null; };
   container.addEventListener('pointerdown', e => {
-    const card = e.target.closest('.card, .list .row');
-    if (!card?.dataset.id) return;
-    _lpCard = card.dataset.id;
-    _lpTimer = setTimeout(() => {
-      _lpTimer = null; _lpCard = null;
-      showCardMenu(card.dataset.id);
-    }, 500);
+    cancel(); _lpFired = false;
+    const id = e.target.closest('.card, .list .row')?.dataset.id;
+    if (!id || e.button) return;
+    x = e.clientX; y = e.clientY;
+    _lpTimer = setTimeout(() => { _lpFired = true; toggleSel(id); }, 500);
   });
-  container.addEventListener('pointermove', () => { clearTimeout(_lpTimer); _lpTimer = null; });
-  container.addEventListener('pointerup', () => { clearTimeout(_lpTimer); _lpTimer = null; });
-  container.addEventListener('pointercancel', () => { clearTimeout(_lpTimer); _lpTimer = null; });
-  container.addEventListener('contextmenu', e => {
-    if (e.target.closest('.card, .list .row')) e.preventDefault();
-  });
+  container.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); });
+  container.addEventListener('pointerup', cancel);
+  container.addEventListener('pointercancel', cancel);
+  container.addEventListener('contextmenu', e => { if (e.target.closest('.card, .list .row')) e.preventDefault(); });
 }
+setupLongPress(root);
 
 /* --------------------------------------------------------------- events */
 root.addEventListener('click', async e => {
@@ -496,7 +575,10 @@ root.addEventListener('click', async e => {
   const read = t.closest('[data-read]');
   if (read) return go('/read/' + read.dataset.read);
   const card = t.closest('.card, .list .row');
-  if (card?.dataset.id) return go('/read/' + card.dataset.id);
+  if (card?.dataset.id) {
+    if (_lpFired) { _lpFired = false; return; }
+    return selMode ? toggleSel(card.dataset.id) : showCardMenu(card.dataset.id);
+  }
   const role = t.closest('[data-role]');
   if (role) { authorRole = role.dataset.role; return route(true); }
   const th = t.closest('.th-sw');
@@ -531,13 +613,8 @@ root.addEventListener('click', async e => {
     case 'edit': if (b) editDlg(b); return;
     case 'addcol': if (b) collectionDlg(b); return;
     case 'savecover': if (b?.coverBlob) download(b.coverBlob, (b.title || 'cover') + '.jpg'); return;
-    case 'sharefile': if (b) {
-      const f = await db.getFile(b.id); if (!f) return;
-      const file = new File([f], b.filename, { type: f.type || 'application/octet-stream' });
-      if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: b.title }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-      download(file, b.filename);
-    } return;
-    case 'delete': if (b && await confirmDlg('Delete this book?', `"${b.title}" will be removed from this device.`, 'Delete', true)) { await db.delBook(b.id); await reload(); toast('Deleted'); go('/library'); } return;
+    case 'sharefile': if (b) shareBook(b); return;
+    case 'delete': if (b && await confirmDlg('Delete this book?', `"${b.title}" will be removed from your library.`, 'Delete', true)) { await db.delBook(b.id); await reload(); toast('Deleted'); go('/library'); } return;
     case 'install': if (_installPrompt) { _installPrompt.prompt(); const r = await _installPrompt.userChoice; if (r.outcome === 'accepted') { _installPrompt = null; toast('App installed!'); } } else { toast('Already installed or not supported on this browser'); } return;
     case 'persist': { const ok = await navigator.storage?.persist?.(); toast(ok ? 'Storage protected' : 'Browser declined — try installing the app first'); return; }
     case 'wipe': if (await confirmDlg('Delete entire library?', 'This cannot be undone.', 'Delete everything', true)) { await db.clear(); books = []; toast('Library cleared'); route(true); } return;
@@ -545,7 +622,6 @@ root.addEventListener('click', async e => {
 });
 
 /* ---------------------------------------------------------------- start */
-let _installPrompt = null;
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   _installPrompt = e;
