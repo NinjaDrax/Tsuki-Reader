@@ -95,12 +95,15 @@ export function startReader(ctx) {
     else { const dark = ['dark', 'amoled', 'sunset'].includes(document.documentElement.dataset.theme); el.classList.add(dark ? 'bg-black' : 'bg-white'); }
   }
   function night() { $r('.nightfilter').style.background = `rgba(0,0,0,${settings.night / 100})`; }
+  const fillSlider = v => slider.style.setProperty('--p', v / Math.max(1, count - 1) * 100 + '%');
   function updateUI() {
     const shown = mode === 'webtoon' ? idx + 1 : (spreadLen > 1 ? `${idx + 1}-${idx + spreadLen}` : idx + 1);
     pill.textContent = `${shown} / ${count}`;
     indicator.textContent = pill.textContent;
     slider.value = idx;
     slider.style.direction = mode === 'rtl' ? 'rtl' : 'ltr';
+    slider.style.setProperty('--dir', mode === 'rtl' ? 'to left' : 'to right');
+    fillSlider(idx);
     $r('[data-a=undo]').disabled = !undoSt.length;
     $r('[data-a=redo]').disabled = !redoSt.length;
     $r('[data-a=prevbook]').disabled = !nbr.prev;
@@ -155,6 +158,25 @@ export function startReader(ctx) {
     if (dir < 0 && cur > 6) { ty = -Math.max(0, cur - H * .85); applyT(true); return true; }
     return false;
   }
+  /* Put the new page in and slide the old one out. dir: 1 = from right, -1 = from left, 0 = no animation */
+  function swapPage(imgs, dir, isDouble, bottom) {
+    const old = inner;
+    // freeze the old page's size so it doesn't jump while sliding out
+    const sizes = [...old.querySelectorAll('img')].map(im => [im, im.offsetWidth, im.offsetHeight]);
+    sizes.forEach(([im, w, h]) => { im.style.cssText = `width:${w}px;height:${h}px;max-width:none;max-height:none`; });
+    inner = document.createElement('div');
+    inner.className = 'inner';
+    inner.append(...imgs);
+    stage.appendChild(inner);
+    stage.classList.toggle('dbl', isDouble);
+    resetZoom(bottom);
+    if (!dir || !sizes.length || !old.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) { old.remove(); return; }
+    const W = stage.clientWidth * dir;
+    const o = { duration: 280, easing: 'cubic-bezier(.2,.7,.2,1)' };
+    inner.animate([{ translate: `${W}px 0` }, { translate: '0px 0' }], o);
+    old.animate([{ translate: '0px 0' }, { translate: `${-W}px 0` }], { ...o, fill: 'forwards' })
+      .finished.catch(() => {}).then(() => old.remove());
+  }
   async function show(i, opt = {}) {
     if (destroyed) return;
     i = clamp(i, 0, count - 1);
@@ -170,13 +192,13 @@ export function startReader(ctx) {
         if (nx && nx.w <= nx.h) pages = [i, i + 1];
       }
       const order = mode === 'rtl' ? [...pages].reverse() : pages;
-      const items = await Promise.all(order.map(load));
-      if (my !== tok) return;
+      const items = (await Promise.all(order.map(load))).filter(Boolean);
+      const imgs = items.map(p => { const im = new Image(); im.src = p.url; im.alt = ''; im.draggable = false; return im; });
+      await Promise.all(imgs.map(im => im.decode?.().catch(() => {})));
+      if (my !== tok || destroyed || !stage) return;
+      const dir = Math.sign(i - idx) * (mode === 'rtl' ? -1 : 1);
       idx = i; spreadLen = pages.length;
-      inner.innerHTML = items.map(p => p ? `<img src="${p.url}" alt="" draggable="false">` : '').join('');
-      stage.classList.toggle('dbl', pages.length > 1);
-      await Promise.all([...inner.querySelectorAll('img')].map(im => im.decode?.().catch(() => {})));
-      resetZoom(opt.bottom);
+      swapPage(imgs, dir, pages.length > 1, opt.bottom);
     } catch (e) {
       console.error(e); toast('Could not load page ' + (i + 1));
     }
@@ -209,7 +231,6 @@ export function startReader(ctx) {
       }
       await show(t, { bottom: true });
     }
-    if (!el.classList.contains('hideui')) { /* keep UI if user opened it */ }
   }
   async function atEnd() {
     saveProgress();
@@ -275,6 +296,7 @@ export function startReader(ctx) {
       pend = setTimeout(() => single(x), settings.doubleTap ? 280 : 0);
     }
     function single(x) {
+      if (!stage) return;
       const f = x / stage.clientWidth;
       if (settings.tapNav && z <= 1.05 && (f < .3 || f > .7)) { toggleUI(true); step(f < .3 ? tapDir(-1) : tapDir(1)); }
       else toggleUI();
@@ -312,7 +334,7 @@ export function startReader(ctx) {
     io = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) loadWp(+en.target.dataset.i); }), { root: web, rootMargin: '1600px 0px' });
     wps.forEach(w => io.observe(w));
     let raf = 0;
-    web.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; onWebScroll(); }); }, { passive: true });
+    web.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (web) onWebScroll(); }); }, { passive: true });
     let down = null;
     web.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: Date.now() }; });
     web.addEventListener('pointerup', e => {
@@ -355,7 +377,6 @@ export function startReader(ctx) {
   }
   function onWebScroll() {
     const c = currentWeb();
-    if (web.scrollTop + web.clientHeight >= web.scrollHeight - 4 && c >= count - 1) { /* bottom */ }
     if (c !== idx) {
       idx = c; spreadLen = 1; updateUI(); saveProgress();
       for (const k of [...loaded]) if (Math.abs(k - idx) > 14) unloadWp(k);
@@ -367,8 +388,8 @@ export function startReader(ctx) {
     idx = i; spreadLen = 1;
     web.scrollTop = wps[i].offsetTop;
     updateUI();
-    requestAnimationFrame(() => { web.scrollTop = wps[i].offsetTop; });
-    setTimeout(() => { if (!destroyed && Math.abs(currentWeb() - i) > 0) web.scrollTop = wps[i].offsetTop; }, 350);
+    requestAnimationFrame(() => { if (web) web.scrollTop = wps[i].offsetTop; });
+    setTimeout(() => { if (!destroyed && web && Math.abs(currentWeb() - i) > 0) web.scrollTop = wps[i].offsetTop; }, 350);
     saveProgress();
   }
   function teardownStages() {
@@ -508,7 +529,7 @@ export function startReader(ctx) {
       }
     }
   });
-  slider.addEventListener('input', () => { const v = +slider.value; pill.textContent = `${v + 1} / ${count}`; });
+  slider.addEventListener('input', () => { const v = +slider.value; pill.textContent = `${v + 1} / ${count}`; fillSlider(v); });
   slider.addEventListener('change', () => jump(+slider.value));
 
   const onKey = e => {
@@ -540,9 +561,8 @@ export function startReader(ctx) {
 
   /* ---------------------------------------------------------- init */
   bgClass(); night();
-  if (mode === 'webtoon') { buildWeb(); scrollToPage(idx); initial = false; if (idx === 0) initial = true; } else { buildPaged(); show(idx); }
+  if (mode === 'webtoon') { buildWeb(); scrollToPage(idx); initial = idx === 0; } else { buildPaged(); show(idx); }
   updateUI();
-  setTimeout(() => { if (!destroyed && !el.classList.contains('hideui') && initial) { /* leave bars visible until first interaction */ } }, 0);
 
   return function destroy() {
     destroyed = true;
