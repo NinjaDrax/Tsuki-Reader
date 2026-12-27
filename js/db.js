@@ -1,4 +1,4 @@
-// IndexedDB wrapper: books (metadata), files (blobs), kv (misc)
+// IndexedDB wrapper: books (metadata), files (blobs or links to local files), kv (misc)
 let dbp;
 function open() {
   return (dbp ||= new Promise((res, rej) => {
@@ -24,12 +24,23 @@ function run(stores, mode, fn) {
     t.onabort = () => rej(t.error);
   }));
 }
+/** Stored value is either the file itself or { handle, root } pointing to a local file. */
+async function getFile(id) {
+  const v = await run('files', 'readonly', s => s.get(id));
+  if (!v?.handle) return v;
+  const h = v.root || v.handle, opt = { mode: 'read' };
+  let ok = (await h.queryPermission(opt)) === 'granted';
+  if (!ok) { try { ok = (await h.requestPermission(opt)) === 'granted'; } catch {} }
+  if (!ok) throw new Error('allow access to the local file, then open the book again');
+  try { return await v.handle.getFile(); }
+  catch { throw new Error('the local file was moved, renamed or deleted'); }
+}
 export const db = {
   allBooks: () => run('books', 'readonly', s => s.getAll()),
   getBook: id => run('books', 'readonly', s => s.get(id)),
   putBook: b => run('books', 'readwrite', s => s.put(b)),
-  putFile: (id, blob) => run('files', 'readwrite', s => s.put(blob, id)),
-  getFile: id => run('files', 'readonly', s => s.get(id)),
+  putFile: (id, data) => run('files', 'readwrite', s => s.put(data, id)),
+  getFile,
   delBook: id => run(['books', 'files'], 'readwrite', (b, f) => { b.delete(id); f.delete(id); }),
   kvGet: k => run('kv', 'readonly', s => s.get(k)),
   kvSet: (k, v) => run('kv', 'readwrite', s => s.put(v, k)),
