@@ -1,9 +1,9 @@
 // Tsuki Reader service worker: newest app files when online, cached copy when offline.
 // Change VERSION every time you update the site, so phones show "New version ready".
-const VERSION = 'tsuki-v1.1.2';
+const VERSION = 'tsuki-v1.2.0';
 const ASSETS = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'css/extra.css',
-  'js/app.js', 'js/db.js', 'js/docreader.js', 'js/formats.js', 'js/icons.js', 'js/importer.js', 'js/reader.js', 'js/state.js', 'js/update.js', 'js/util.js',
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'css/extra.css', 'css/picks.css',
+  'js/app.js', 'js/db.js', 'js/docreader.js', 'js/formats.js', 'js/icons.js', 'js/importer.js', 'js/picks.js', 'js/reader.js', 'js/state.js', 'js/update.js', 'js/util.js',
   'vendor/jszip.min.js', 'vendor/libarchive.js', 'vendor/worker-bundle.js', 'vendor/libarchive.wasm',
   'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs', 'vendor/mammoth.browser.min.js', 'vendor/marked.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'
