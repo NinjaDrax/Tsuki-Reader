@@ -1,0 +1,35 @@
+/* Comic picks page */
+.pk-view{position:fixed;inset:0;z-index:35;background:var(--frame);display:flex;flex-direction:column;padding-top:max(env(safe-area-inset-top),10px)}
+.pk-view [hidden],.dlg [hidden]{display:none!important}
+.pk-view .topbar .ib.on{color:var(--reading)}
+.pk-view .pill svg{color:var(--on2);margin-left:6px}
+.pk-chips{flex:none;padding:0 10px 12px}
+.pk-chips:empty{display:none}
+.pk-content{padding-bottom:max(env(safe-area-inset-bottom),24px)}
+.pk-card{display:block;width:100%;text-align:left}
+.pk-card .t{bottom:12px}
+.pk-badge{background:rgba(0,0,0,.65)}
+.pk-loading{display:grid;place-items:center;padding:80px 0}
+.pk-error{display:flex;align-items:center;gap:12px;background:var(--surface);border-radius:16px;padding:12px 16px;margin:0 0 12px;font-size:14.5px}
+.pk-error span{flex:1}
+.pk-error button{font-weight:600;color:var(--primary);padding:8px 0}
+@media(min-width:900px){.pk-view{padding-top:0}}
+
+/* pick details */
+.pk-cover{display:block;max-width:70%;max-height:42vh;margin:0 auto 16px;border-radius:16px;box-shadow:0 4px 16px rgba(0,0,0,.28)}
+.dlg .pk-title{text-align:center;margin:0 0 4px}
+.pk-meta{text-align:center;color:var(--on2);font-size:14px;margin:0 0 14px}
+.pk-about{line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}
+.pk-links{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+.pk-links .btn{justify-content:center;margin:0;text-decoration:none}
+
+/* add / edit form */
+.pk-file{position:relative;display:flex;align-items:center;gap:14px;background:var(--surface);border-radius:16px;padding:10px;margin:0 0 14px;cursor:pointer}
+.pk-file:focus-within{outline:2px solid var(--primary)}
+.pk-file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.pk-prev{width:64px;height:96px;border-radius:10px;overflow:hidden;background:var(--surface2);color:var(--on2);display:grid;place-items:center;flex:none}
+.pk-prev img{width:100%;height:100%;object-fit:cover;display:block}
+.pk-file b{display:block;font-weight:500}
+.pk-file small{color:var(--on2);font-size:13px}
+.pk-formerror{background:var(--surface);color:var(--on);border-left:4px solid #C62828;border-radius:8px;padding:10px 14px;margin:12px 0 0;font-size:14.5px}
+.dlg .btn:disabled{opacity:.5;pointer-events:none}
